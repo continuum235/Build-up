@@ -10,6 +10,10 @@ export async function getMyHirerJobs(req: Request, res: Response) {
       engagements: {
         include: {
           worker: { select: { id: true, name: true } },
+          reviews: {
+            where: { authorId: hirerId },
+            select: { id: true, rating: true, comment: true },
+          },
         },
       },
     },

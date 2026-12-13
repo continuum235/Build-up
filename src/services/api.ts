@@ -1,4 +1,4 @@
-import { useAuth } from "@clerk/clerk-expo";
+import { useAuth } from "../context/AuthContext";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3000";
@@ -60,29 +60,14 @@ function fallbackMessageFor(status: number): string {
 export function useApi() {
   const { getToken } = useAuth();
 
-  // Clerk hands back a new getToken wrapper on every render. Screens keep
-  // these API functions inside useCallback/useEffect deps, so an unstable
-  // identity re-runs those effects on every render — an endless refetch loop
-  // that eventually trips the backend rate limiter. Hold the latest getter in
-  // a ref so the functions below keep one identity for the component's life.
   const getTokenRef = useRef(getToken);
   useEffect(() => {
     getTokenRef.current = getToken;
   }, [getToken]);
 
   const apiFetch = useCallback(async (path: string, options?: RequestInit) => {
-    // Clerk writes the session token to the cache asynchronously, so a call
-    // made right after sign-in/sign-up can miss it. Read defensively and
-    // retry once instead of silently sending an unauthenticated request.
     const readToken = async (): Promise<string | null> => {
-      try {
-        const token = await getTokenRef.current();
-        if (token) return token;
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        return (await getTokenRef.current()) ?? null;
-      } catch {
-        return null;
-      }
+      return getTokenRef.current();
     };
 
     const token = await readToken();
@@ -160,12 +145,11 @@ export function useApi() {
       return await fetchOnce();
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
-      // 502/503 mean the origin never produced a response (sleeping or
-      // restarting instance), so re-sending a write is safe here. 504/408 may
-      // have reached the app, so only idempotent reads are retried for those.
+      // A proxy 502/503 does not guarantee that a write was never processed.
+      // Retry only idempotent reads unless the caller adds an idempotency key.
       const originDown = [502, 503].includes(e.status);
       const transientRead = idempotent && [408, 504].includes(e.status);
-      if (originDown) {
+      if (originDown && idempotent) {
         await wakeServer();
         await sleep(500);
         return await fetchOnce();

@@ -1,4 +1,4 @@
-import { useAuth } from "@clerk/clerk-expo";
+import { useAuth } from "../context/AuthContext";
 import { useCallback, useEffect, useMemo, useRef, useState, createContext, useContext } from "react";
 import { AppState } from "react-native";
 
@@ -28,6 +28,7 @@ export const RealtimeProvider = ({ children }: { children: React.ReactNode }) =>
   const [connected, setConnected] = useState(false);
   const [lastMessage, setLastMessage] = useState<MessageEvent | null>(null);
   const listenersRef = useRef<Set<(ev: MessageEvent) => void>>(new Set());
+  const connectRef = useRef<() => void>(() => {});
   // Latest auth state for callbacks that outlive a render (close/reconnect
   // handlers), so a signed-out socket never keeps reconnecting.
   const isSignedInRef = useRef(isSignedIn);
@@ -44,18 +45,18 @@ export const RealtimeProvider = ({ children }: { children: React.ReactNode }) =>
     };
   }, []);
 
-  const scheduleReconnect = () => {
+  const scheduleReconnect = useCallback(() => {
     if (!isSignedInRef.current) return;
     if (reconnectTimeoutRef.current) return;
     const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 30000);
     reconnectAttemptsRef.current++;
     reconnectTimeoutRef.current = setTimeout(() => {
       reconnectTimeoutRef.current = null;
-      connect();
+      connectRef.current();
     }, delay);
-  };
+  }, []);
 
-  const connect = async () => {
+  const connect = useCallback(async () => {
     if (!isSignedInRef.current) return;
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
     const base = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3000";
@@ -63,10 +64,20 @@ export const RealtimeProvider = ({ children }: { children: React.ReactNode }) =>
     try {
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
+      let pingInterval: ReturnType<typeof setInterval> | null = null;
       ws.onopen = async () => {
         try {
           const token = await getToken();
           ws.send(JSON.stringify({ type: "auth", token }));
+          pingInterval = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(JSON.stringify({ type: "ping" }));
+              } catch {
+                // onerror/onclose handles reconnecting
+              }
+            }
+          }, 15000);
         } catch {}
       };
       ws.onmessage = (event) => {
@@ -95,10 +106,12 @@ export const RealtimeProvider = ({ children }: { children: React.ReactNode }) =>
         } catch {}
       };
       ws.onclose = () => {
+        if (pingInterval) clearInterval(pingInterval);
         setConnected(false);
         scheduleReconnect();
       };
       ws.onerror = () => {
+        if (pingInterval) clearInterval(pingInterval);
         setConnected(false);
         try {
           ws.close();
@@ -107,7 +120,11 @@ export const RealtimeProvider = ({ children }: { children: React.ReactNode }) =>
     } catch {
       scheduleReconnect();
     }
-  };
+  }, [getToken, scheduleReconnect]);
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
 
   useEffect(() => {
     if (!isSignedIn) {
@@ -122,7 +139,7 @@ export const RealtimeProvider = ({ children }: { children: React.ReactNode }) =>
       }
       return;
     }
-    connect();
+    connectRef.current();
     return () => {
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
@@ -140,7 +157,7 @@ export const RealtimeProvider = ({ children }: { children: React.ReactNode }) =>
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") {
-        connect();
+        connectRef.current();
       }
     });
     return () => sub.remove();

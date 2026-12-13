@@ -5,12 +5,12 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  StatusBar,
   Modal,
   ActivityIndicator,
   Alert,
   RefreshControl,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   widthPercentageToDP as wp,
@@ -42,6 +42,7 @@ interface ApiEngagement {
   status: string;
   worker?: { id: string; name?: string; phone?: string } | null;
   review?: { id: string } | null;
+  reviews?: { id: string; rating: number; comment?: string | null }[];
   job?: ApiJob;
 }
 
@@ -161,7 +162,7 @@ const JobBoardScreen: React.FC = () => {
 
     const parseResult = jobPostSchema.safeParse({
       title: newJob.title,
-      description: newJob.description || newJob.title,
+      description: newJob.description,
       location: newJob.location,
       budget: budgetVal,
       minWage: minWageVal,
@@ -188,7 +189,7 @@ const JobBoardScreen: React.FC = () => {
     try {
       await createJob({
         title: newJob.title,
-        description: newJob.description || newJob.title,
+        description: newJob.description,
         location: newJob.location,
         budget: budgetVal,
         budgetType: newJob.budgetType,
@@ -381,7 +382,8 @@ const JobBoardScreen: React.FC = () => {
               <Text style={styles.filledText}>Complete</Text>
             </TouchableOpacity>
           )}
-          {isCompleted && !engagement.review && (
+          {isCompleted &&
+            !(engagement.reviews?.length || engagement.review) && (
             <TouchableOpacity
               style={[styles.smallButton, styles.primaryButton]}
               onPress={() =>
@@ -402,7 +404,7 @@ const JobBoardScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <StatusBar style="dark" />
 
       <View style={styles.header}>
         <Text style={styles.pageTitle}>Job Board</Text>

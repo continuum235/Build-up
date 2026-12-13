@@ -14,13 +14,12 @@ import {
   heightPercentageToDP as hp,
 } from "react-native-responsive-screen";
 import { useNavigation } from "@react-navigation/native";
-import { useSignIn, useOAuth, useAuth } from "@clerk/clerk-expo";
+import { useAuth } from "../context/AuthContext";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import routes, { RootStackParamList } from "../navigation/routes";
 import { useLanguage } from "../context/LanguageContext";
 import { useProfile } from "../context/ProfileContext";
 import { loginSchema } from "../utils/schemas";
-import { endCurrentSession, isSessionExistsError } from "../utils/clerkSession";
 import { useApi } from "../services/api";
 import KeyboardSafeWrapper from "../components/layout/KeyboardSafeWrapper";
 import Button from "../components/ui/Button";
@@ -31,9 +30,7 @@ type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 const LoginScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const { t } = useLanguage();
-  const { signIn, setActive } = useSignIn();
-  const { startOAuthFlow } = useOAuth({ strategy: "oauth_google" });
-  const { signOut } = useAuth();
+  const { signIn } = useAuth();
   const { syncUser, getMe } = useApi();
   const { setRoleType, resetProfile } = useProfile();
 
@@ -43,44 +40,41 @@ const LoginScreen: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   /** After Clerk auth succeeds, fetch the DB profile and redirect appropriately */
-  const handlePostAuth = async () => {
+  const handlePostAuth = async (): Promise<boolean> => {
     // Drop any cached role/name from a previous account before re-reading it
     resetProfile();
-    let navigated = false;
-    const go = (fn: () => void) => {
-      if (!navigated) {
-        navigated = true;
-        fn();
-      }
-    };
-
-    const resolveDestination = async () => {
+    try {
+      // Sync first, but do not let a sync race prevent an existing profile from
+      // being read. This is useful when the backend is waking up or Clerk has
+      // just issued a refreshed token.
       try {
         await syncUser();
       } catch {
-        // best-effort
+        // getMe below is the source of truth for routing.
       }
-      try {
-        const { user } = await getMe();
-        if (user.role === "HIRER" || user.role === "WORKER") {
-          setRoleType(user.role === "HIRER" ? "employer" : "jobSeeker");
-        }
-        if (user.onboardingComplete) {
-          const dest = user.role === "HIRER" ? routes.jobBoard : routes.findJobs;
-          go(() => navigation.reset({ index: 0, routes: [{ name: dest }] }));
-        } else {
-          go(() => navigation.replace(routes.roleType));
-        }
-      } catch {
-        // Backend unreachable — send to onboarding, it will re-sync
-        go(() => navigation.replace(routes.roleType));
-      }
-    };
 
-    // Cap the wait so a cold/slow backend never leaves login hanging.
-    const tooSlow = new Promise<void>((resolve) => setTimeout(resolve, 8000));
-    await Promise.race([resolveDestination(), tooSlow]);
-    go(() => navigation.replace(routes.roleType));
+      const { user } = await getMe();
+      if (user.role === "HIRER" || user.role === "WORKER") {
+        setRoleType(user.role === "HIRER" ? "employer" : "jobSeeker");
+      }
+      if (user.onboardingComplete) {
+        const dest = user.role === "HIRER" ? routes.jobBoard : routes.findJobs;
+        navigation.reset({ index: 0, routes: [{ name: dest }] });
+      } else {
+        navigation.replace(routes.roleType);
+      }
+      return true;
+    } catch (err: unknown) {
+      // A Clerk session is valid, but the app cannot safely decide where to
+      // route until the profile API is reachable. Do not hide this by sending
+      // the user into onboarding, which could overwrite the wrong profile.
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Could not load your profile. Please check your connection and try again.";
+      alert(`Signed in, but your profile could not be loaded. ${message}`);
+      return false;
+    }
   };
 
   const handleLogin = async () => {
@@ -96,63 +90,13 @@ const LoginScreen: React.FC = () => {
     }
     setErrors({});
 
-    if (!signIn) {
-      alert("Sign-in is not ready. Please try again.");
-      return;
-    }
     setLoading(true);
     try {
-      // Clerk throws `session_exists` while another account is signed in, so
-      // the current session must end before a different one can start.
-      await endCurrentSession(signOut);
       resetProfile();
-
-      const result = await signIn.create({ identifier: email, password });
-      if (result.status === "complete") {
-        await setActive({ session: result.createdSessionId });
-        await handlePostAuth();
-      } else {
-        alert("Additional verification required. Please try again.");
-      }
+      await signIn(email, password);
+      await handlePostAuth();
     } catch (err: unknown) {
-      if (isSessionExistsError(err)) {
-        alert("Couldn't switch accounts. Please log out and try again.");
-        return;
-      }
-      const msg =
-        err instanceof Error
-          ? err.message
-          : (err as { errors?: { message: string }[] })?.errors?.[0]?.message ??
-            "Login failed";
-      alert(msg);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGoogle = async () => {
-    if (!startOAuthFlow) {
-      alert("Sign-in not ready yet. Please try again.");
-      return;
-    }
-    setLoading(true);
-    try {
-      // Same as email sign-in: a live session blocks a different account
-      await endCurrentSession(signOut);
-      resetProfile();
-      const { createdSessionId, setActive: setActiveOAuth } =
-        await startOAuthFlow();
-      if (createdSessionId && setActiveOAuth) {
-        await setActiveOAuth({ session: createdSessionId });
-        await handlePostAuth();
-      }
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : (err as { errors?: { message: string }[] })?.errors?.[0]?.message ??
-            "";
-      if (msg) alert(msg);
+      alert(err instanceof Error ? err.message : "Login failed");
     } finally {
       setLoading(false);
     }
@@ -231,25 +175,6 @@ const LoginScreen: React.FC = () => {
               onPress={handleLogin}
             />
           )}
-
-          <View style={styles.dividerContainer}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>{t("auth.orLoginWith")}</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
-          <View style={styles.socialContainer}>
-            <TouchableOpacity
-              style={styles.socialButton}
-              onPress={handleGoogle}
-              disabled={loading}
-            >
-              <Image
-                source={require("../../assets/Google-logo.png")}
-                style={styles.socialIcon}
-              />
-            </TouchableOpacity>
-          </View>
 
           <TouchableOpacity
             style={styles.signupLink}

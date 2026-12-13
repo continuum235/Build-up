@@ -5,9 +5,9 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  StatusBar,
   ActivityIndicator,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -45,19 +45,18 @@ const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
   const { jobId } = route.params;
   const { getJobById } = useJobs();
   const seedJob = typeof jobId === "number" ? getJobById(jobId) : undefined;
-  const { createOrFindConversation } = useApi();
+  const { getJob, createOrFindConversation } = useApi();
   const [apiJob, setApiJob] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(!seedJob && typeof jobId === "string");
   const [messaging, setMessaging] = useState(false);
 
   useEffect(() => {
     if (seedJob || typeof jobId !== "string") return;
-    fetch(`${process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3000"}/jobs/${jobId}`)
-      .then((r) => r.json())
+    getJob(jobId)
       .then((data) => setApiJob((data as { job: Record<string, unknown> }).job ?? null))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [jobId, seedJob]);
+  }, [getJob, jobId, seedJob]);
 
   const job = seedJob ?? apiJob;
 
@@ -130,7 +129,7 @@ const JobDetailsScreen: React.FC<JobDetailsScreenProps> = ({
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <StatusBar style="dark" />
 
       {/* HEADER WITH BACK BUTTON */}
       <View style={styles.header}>

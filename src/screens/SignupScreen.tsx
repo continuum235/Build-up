@@ -14,13 +14,12 @@ import {
   heightPercentageToDP as hp,
 } from "react-native-responsive-screen";
 import { useNavigation } from "@react-navigation/native";
-import { useSignUp, useOAuth, useAuth } from "@clerk/clerk-expo";
+import { useAuth } from "../context/AuthContext";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import routes, { RootStackParamList } from "../navigation/routes";
 import { useLanguage } from "../context/LanguageContext";
 import { useProfile } from "../context/ProfileContext";
 import { signupSchema } from "../utils/schemas";
-import { endCurrentSession, isSessionExistsError } from "../utils/clerkSession";
 import { useApi } from "../services/api";
 import KeyboardSafeWrapper from "../components/layout/KeyboardSafeWrapper";
 import Button from "../components/ui/Button";
@@ -31,9 +30,7 @@ type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 const SignupScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const { t } = useLanguage();
-  const { signUp, setActive } = useSignUp();
-  const { startOAuthFlow } = useOAuth({ strategy: "oauth_google" });
-  const { signOut } = useAuth();
+  const { signUp } = useAuth();
   const { syncUser, updateProfile } = useApi();
   const { resetProfile } = useProfile();
 
@@ -42,38 +39,14 @@ const SignupScreen: React.FC = () => {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [awaitingVerification, setAwaitingVerification] = useState(false);
-  const [code, setCode] = useState("");
-  const [codeError, setCodeError] = useState<string | undefined>();
-  const [verifying, setVerifying] = useState(false);
+  const [awaitingVerification] = useState(false);
 
-  /** Clerk sign-up finished (session created) — activate it and onboard */
   const finishSignUp = async () => {
-    const sessionId = signUp?.createdSessionId;
-    if (!sessionId) {
-      throw new Error("Sign-up did not create a session");
-    }
-    if (!setActive) {
-      throw new Error("Could not start your session. Please try again.");
-    }
-    await setActive({ session: sessionId });
-    // Make sure no cached profile from a previous account lingers
     resetProfile();
-    await syncUser().catch(() => {});
-    await updateProfile({ name }).catch(() => {});
+    await syncUser();
+    await updateProfile({ name });
     // New user always goes to onboarding
     navigation.replace(routes.roleType);
-  };
-
-  /** This Clerk instance verifies email at sign-up — ask for the code */
-  const startEmailVerification = async () => {
-    try {
-      await signUp?.prepareEmailAddressVerification({ strategy: "email_code" });
-    } catch {
-      // the code may already have been sent by signUp.create
-    }
-    setAwaitingVerification(true);
-    setLoading(false);
   };
 
   const handleSignup = async () => {
@@ -89,115 +62,13 @@ const SignupScreen: React.FC = () => {
     }
     setErrors({});
 
-    if (!signUp) {
-      alert(t("validation.invalidSignup"));
-      return;
-    }
     setLoading(true);
     try {
-      // Clerk throws `session_exists` while another account is signed in, so
-      // the current session must end before a different one can start.
-      await endCurrentSession(signOut);
       resetProfile();
-
-      const result = await signUp.create({
-        emailAddress: email,
-        password,
-      });
-
-      if (result.status === "complete") {
-        await finishSignUp();
-      } else if (
-        result.status === "missing_requirements" &&
-        result.unverifiedFields?.includes("email_address")
-      ) {
-        await startEmailVerification();
-      } else {
-        alert("Please check your email for a verification code.");
-        setLoading(false);
-      }
+      await signUp(name, email, password);
+      await finishSignUp();
     } catch (err: unknown) {
-      if (isSessionExistsError(err)) {
-        alert("Couldn't switch accounts. Please log out and try again.");
-        return;
-      }
-      const msg =
-        err instanceof Error
-          ? err.message
-          : (err as { errors?: { message: string }[] })?.errors?.[0]?.message ??
-            "Signup failed";
-      alert(msg);
-      setLoading(false);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyCode = async () => {
-    const trimmed = code.trim();
-    if (!trimmed) {
-      setCodeError(t("validation.required"));
-      return;
-    }
-    setVerifying(true);
-    setCodeError(undefined);
-    try {
-      const result = await signUp?.attemptEmailAddressVerification({
-        code: trimmed,
-      });
-      if (result?.status === "complete") {
-        await finishSignUp();
-      } else {
-        setCodeError(t("auth.invalidCode"));
-      }
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : (err as { errors?: { message: string }[] })?.errors?.[0]?.message ??
-            t("auth.invalidCode");
-      setCodeError(msg);
-    } finally {
-      setVerifying(false);
-    }
-  };
-
-  const handleResendCode = async () => {
-    try {
-      await signUp?.prepareEmailAddressVerification({ strategy: "email_code" });
-      alert(t("auth.codeResent"));
-    } catch {
-      // ignore — rate limits etc.
-    }
-  };
-
-  const handleGoogle = async () => {
-    if (!startOAuthFlow) {
-      alert("Sign-up not ready yet. Please try again.");
-      return;
-    }
-    setLoading(true);
-    try {
-      await endCurrentSession(signOut);
-      resetProfile();
-      const { createdSessionId, setActive: setActiveOAuth } =
-        await startOAuthFlow();
-      if (createdSessionId && setActiveOAuth) {
-        await setActiveOAuth({ session: createdSessionId });
-        try {
-          await syncUser();
-        } catch {
-          // best-effort
-        }
-        navigation.replace(routes.roleType);
-      }
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : (err as { errors?: { message: string }[] })?.errors?.[0]?.message ??
-            "";
-      if (msg) alert(msg);
+      alert(err instanceof Error ? err.message : "Signup failed");
     } finally {
       setLoading(false);
     }
@@ -236,70 +107,7 @@ const SignupScreen: React.FC = () => {
             <Text style={styles.headline}>{t("auth.signupHeadline")}</Text>
           </View>
 
-          {awaitingVerification ? (
-            <View style={styles.inputSection}>
-              <Text style={styles.verifyTitle}>{t("auth.verifyEmailTitle")}</Text>
-              <Text style={styles.verifySubtitle}>
-                {t("auth.verifyEmailSubtitle", { email })}
-              </Text>
-
-              <TextInput
-                placeholder={t("auth.emailCodePlaceholder")}
-                value={code}
-                onChangeText={(v) => {
-                  setCode(v);
-                  if (codeError) setCodeError(undefined);
-                }}
-                keyboardType="number-pad"
-                maxLength={6}
-                autoFocus
-                style={styles.codeInput}
-                error={codeError}
-              />
-
-              <Button
-                title={t("auth.verifyEmailButton")}
-                onPress={handleVerifyCode}
-                loading={verifying}
-                style={styles.submitButton}
-                textStyle={styles.submitButtonText}
-              />
-
-              <TouchableOpacity
-                onPress={handleResendCode}
-                disabled={verifying}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Text style={styles.resendLink}>{t("auth.resendCode")}</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <>
-              <View style={styles.socialSection}>
-                <TouchableOpacity
-                  style={styles.socialButton}
-                  onPress={handleGoogle}
-                  disabled={loading}
-                >
-                  <Image
-                    source={require("../../assets/Google-logo.png")}
-                    style={styles.googleIcon}
-                  />
-                  <Text
-                    style={[styles.socialButtonText, { color: "#4285F4" }]}
-                  >
-                    {t("auth.signupWithGoogle")}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.dividerRow}>
-                <View style={styles.line} />
-                <Text style={styles.orText}>{t("auth.or")}</Text>
-                <View style={styles.line} />
-              </View>
-
-              <View style={styles.inputSection}>
+          <View style={styles.inputSection}>
                 <TextInput
                   placeholder={t("auth.fullName")}
                   value={name}
@@ -334,9 +142,9 @@ const SignupScreen: React.FC = () => {
                   style={styles.input}
                   error={errors.password}
                 />
-              </View>
+          </View>
 
-              {loading ? (
+          {loading ? (
                 <ActivityIndicator
                   size="large"
                   color="#965541"
@@ -349,8 +157,6 @@ const SignupScreen: React.FC = () => {
                   style={styles.submitButton}
                   textStyle={styles.submitButtonText}
                 />
-              )}
-            </>
           )}
 
           <Text style={styles.footerTerms}>

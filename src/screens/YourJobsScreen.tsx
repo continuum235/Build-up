@@ -8,10 +8,10 @@ import {
   TouchableOpacity,
   Modal,
   StyleSheet,
-  StatusBar,
   ActivityIndicator,
   Alert,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   widthPercentageToDP as wp,
@@ -220,7 +220,7 @@ const YourJobsScreen: React.FC<YourJobsScreenProps> = ({ navigation }) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <StatusBar style="dark" />
 
       <View style={styles.header}>
         <Text style={styles.pageTitle}>{t("yourJobs.title")}</Text>

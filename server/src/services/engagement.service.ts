@@ -28,13 +28,21 @@ export async function acceptJobForWorker(workerId: string, jobId: string) {
       };
     }
 
-    const updateResult = (await tx.$executeRaw`UPDATE "Job" 
+    const updateResult = await tx.$queryRaw<Array<{
+      id: string;
+      status: string;
+      filledCount: number;
+      positions: number;
+    }>>`UPDATE "Job"
        SET "filledCount" = "filledCount" + 1,
-           "status" = CASE WHEN "filledCount" + 1 >= "positions" THEN 'FILLED' ELSE "status" END
+           "status" = CASE
+             WHEN "filledCount" + 1 >= "positions" THEN 'FILLED'::"JobStatus"
+             ELSE "status"
+           END
        WHERE "id" = ${jobId} 
          AND "status" = 'OPEN' 
          AND "filledCount" < "positions"
-       RETURNING "id", "status", "filledCount", "positions"`) as unknown as Array<{ id: string; status: string; filledCount: number; positions: number }>;
+       RETURNING "id", "status", "filledCount", "positions"`;
 
     if (updateResult.length === 0) {
       const job = await tx.job.findUnique({

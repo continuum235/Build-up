@@ -6,11 +6,11 @@ import {
   TouchableOpacity,
   FlatList,
   StyleSheet,
-  StatusBar,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -120,7 +120,12 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ navigation, route }) => {
     try {
       const data = await sendMessage(conversationId, text);
       const newMsg = (data as { message: Message }).message;
-      setMessages((prev) => [...prev, newMsg]);
+      setMessages((prev) => {
+        if (prev.some((message) => message.id === newMsg.id)) {
+          return prev;
+        }
+        return [...prev, newMsg];
+      });
       lastCreatedAtRef.current = newMsg.createdAt;
     } catch {
       setInputText(text);
@@ -148,7 +153,7 @@ const ChatScreen: React.FC<ChatScreenProps> = ({ navigation, route }) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <StatusBar style="dark" />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : "height"}

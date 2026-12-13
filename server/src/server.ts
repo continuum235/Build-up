@@ -1,5 +1,4 @@
 import "dotenv/config";
-import { clerkMiddleware, getAuth } from "@clerk/express";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
@@ -19,9 +18,7 @@ const port = process.env.PORT ?? 3000;
 
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  // Higher budget for signed-in users (keyed per user below); anonymous
-  // traffic stays keyed by IP.
-  max: (req) => (getAuth(req).userId ? 600 : 300),
+  max: 300,
   standardHeaders: true,
   legacyHeaders: false,
   // JSON body so the app can show a real message instead of a generic error
@@ -30,12 +27,7 @@ const globalLimiter = rateLimit({
       message: "Too many requests. Please wait a minute and try again.",
     });
   },
-  // Key by Clerk user when authenticated: many mobile users share one public
-  // IP (carrier-grade NAT), so an IP-only bucket starves unrelated users.
-  keyGenerator: (req) => {
-    const userId = getAuth(req).userId;
-    return userId ? `user:${userId}` : ipKeyGenerator(req.ip ?? "");
-  },
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ""),
 });
 
 const _strictLimiter = rateLimit({
@@ -56,7 +48,6 @@ app.use(cors({
     : undefined,
 }));
 app.use(express.json({ limit: "100kb" }));
-app.use(clerkMiddleware());
 app.use(globalLimiter);
 
 app.get("/health", (_req, res) => {

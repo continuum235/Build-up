@@ -38,6 +38,10 @@ const createJobSchema = z
   .refine((d) => d.budget >= d.minWage * d.positions, {
     message: "budget must be at least minWage × positions",
     path: ["budget"],
+  })
+  .refine((d) => !d.endDate || new Date(d.endDate) >= new Date(d.startDate), {
+    message: "endDate must be on or after startDate",
+    path: ["endDate"],
   });
 
 const updateJobSchema = z
@@ -69,15 +73,23 @@ const updateJobSchema = z
     positions: z.number().int().positive().optional(),
     status: z.enum(["OPEN", "CLOSED", "FILLED"]).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (d) => !d.startDate || !d.endDate || new Date(d.endDate) >= new Date(d.startDate),
+    {
+      message: "endDate must be on or after startDate",
+      path: ["endDate"],
+    },
+  );
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 function parsePagination(query: Record<string, unknown>) {
-  const page = Math.max(1, parseInt(String(query.page ?? "1"), 10));
-  const limit = Math.min(
-    100,
-    Math.max(1, parseInt(String(query.limit ?? "20"), 10)),
-  );
+  const parsePositiveInt = (value: unknown, fallback: number) => {
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+  };
+  const page = parsePositiveInt(query.page, 1);
+  const limit = Math.min(parsePositiveInt(query.limit, 20), 100);
   return { page, limit, skip: (page - 1) * limit };
 }
 

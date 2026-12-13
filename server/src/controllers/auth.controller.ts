@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { Role } from "@prisma/client";
 import type { Request, Response } from "express";
-import { clerkClient } from "../lib/clerk";
 import { prisma } from "../lib/prisma";
+import { hashPassword, newUserSubject, signJwt, verifyPassword } from "../lib/jwt";
 
 // ── Zod schemas ────────────────────────────────────────────────────────────
 const syncSchema = z.object({
@@ -10,22 +10,6 @@ const syncSchema = z.object({
 });
 
 // ── Helpers ────────────────────────────────────────────────────────────────
-function getPrimaryEmail(
-  user: Awaited<ReturnType<typeof clerkClient.users.getUser>>,
-) {
-  const primary = user.emailAddresses.find(
-    (e) => e.id === user.primaryEmailAddressId,
-  );
-  return primary?.emailAddress ?? user.emailAddresses[0]?.emailAddress;
-}
-
-function getDisplayName(
-  user: Awaited<ReturnType<typeof clerkClient.users.getUser>>,
-) {
-  const full = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
-  return full || user.username || "User";
-}
-
 const USER_SELECT = {
   id: true,
   clerkId: true,
@@ -63,15 +47,6 @@ export async function syncUser(req: Request, res: Response) {
     }
 
     const { role } = parse.data;
-    const clerkUser = await clerkClient.users.getUser(req.auth!.userId);
-    const email = getPrimaryEmail(clerkUser);
-
-    if (!email) {
-      return res
-        .status(400)
-        .json({ message: "Clerk user does not have an email address" });
-    }
-
     // Fetch current user to prevent role from being overwritten after onboarding
     const existing = await prisma.user.findUnique({
       where: { clerkId: req.auth!.userId },
@@ -82,13 +57,11 @@ export async function syncUser(req: Request, res: Response) {
       where: { clerkId: req.auth!.userId },
       create: {
         clerkId: req.auth!.userId,
-        email,
-        name: getDisplayName(clerkUser),
+        email: `unknown-${req.auth!.userId}@local.invalid`,
+        name: "User",
         ...(role ? { role: role as Role } : {}),
       },
       update: {
-        email,
-        name: getDisplayName(clerkUser),
         // Only set role if not already assigned (one-role enforcement)
         ...(role && !existing?.role ? { role: role as Role } : {}),
       },
@@ -100,6 +73,26 @@ export async function syncUser(req: Request, res: Response) {
     console.error("syncUser error:", err);
     return res.status(500).json({ message: "Internal server error" });
   }
+}
+
+export async function register(req: Request, res: Response) {
+  const parse = z.object({ name: z.string().trim().min(1).max(200), email: z.string().email(), password: z.string().min(8).max(128) }).safeParse(req.body);
+  if (!parse.success) return res.status(400).json({ message: "Enter a valid name, email, and password of at least 8 characters." });
+  const email = parse.data.email.toLowerCase();
+  const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  if (existing) return res.status(409).json({ message: "An account with this email already exists." });
+  const clerkId = newUserSubject();
+  const user = await prisma.user.create({ data: { clerkId, email, name: parse.data.name, passwordHash: await hashPassword(parse.data.password) }, select: USER_SELECT });
+  return res.status(201).json({ token: signJwt(clerkId), user });
+}
+
+export async function login(req: Request, res: Response) {
+  const parse = z.object({ email: z.string().email(), password: z.string().min(1) }).safeParse(req.body);
+  if (!parse.success) return res.status(400).json({ message: "Enter a valid email and password." });
+  const user = await prisma.user.findUnique({ where: { email: parse.data.email.toLowerCase() }, select: { ...USER_SELECT, passwordHash: true } });
+  if (!user?.passwordHash || !(await verifyPassword(parse.data.password, user.passwordHash))) return res.status(401).json({ message: "Invalid email or password." });
+  const { passwordHash: _passwordHash, ...publicUser } = user;
+  return res.status(200).json({ token: signJwt(user.clerkId), user: publicUser });
 }
 
 export async function getMe(req: Request, res: Response) {

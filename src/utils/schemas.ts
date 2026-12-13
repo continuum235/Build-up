@@ -40,7 +40,7 @@ export type DetailsForm = z.infer<typeof detailsSchema>;
 export const jobPostSchema = z
   .object({
     title: z.string().min(3, "Title must be at least 3 characters"),
-    description: z.string().min(10, "Description must be at least 10 characters").optional(),
+    description: z.string().min(10, "Description must be at least 10 characters"),
     location: z
       .string()
       .refine((v) => INDIAN_CITIES.includes(v), "Please select a valid city"),
@@ -60,5 +60,9 @@ export const jobPostSchema = z
   .refine((d) => d.budget >= d.minWage * d.positions, {
     message: "Budget must cover minWage × positions",
     path: ["budget"],
+  })
+  .refine((d) => !d.endDate || new Date(d.endDate) >= new Date(d.startDate), {
+    message: "End date must be on or after the start date",
+    path: ["endDate"],
   });
 export type JobPostForm = z.infer<typeof jobPostSchema>;

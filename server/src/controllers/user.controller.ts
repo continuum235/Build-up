@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { Request, Response } from "express";
 import { prisma } from "../lib/prisma";
-import { clerkClient } from "../lib/clerk";
 import { CITY_NAMES } from "../data/cities";
 
 // ── Zod schema ─────────────────────────────────────────────────────────────
@@ -108,27 +107,12 @@ export async function patchUser(req: Request, res: Response) {
         select: USER_SELECT,
       });
     } else {
-      // User not yet in DB — create them now (edge case: sync missed)
-      const clerkUser = await clerkClient.users.getUser(req.auth!.userId);
-      const primaryEmail = clerkUser.emailAddresses.find(
-        (e) => e.id === clerkUser.primaryEmailAddressId,
-      );
-      const email =
-        primaryEmail?.emailAddress ??
-        clerkUser.emailAddresses[0]?.emailAddress ??
-        "";
-      const name =
-        [clerkUser.firstName, clerkUser.lastName]
-          .filter(Boolean)
-          .join(" ")
-          .trim() || "User";
-
       const { documents, ...rest } = updates;
       user = await prisma.user.create({
         data: {
           clerkId: req.auth!.userId,
-          email,
-          name,
+          email: `unknown-${req.auth!.userId}@local.invalid`,
+          name: "User",
           ...rest,
           ...(documents !== undefined ? { documents: documents as object } : {}),
         },

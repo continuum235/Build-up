@@ -11,6 +11,7 @@ model User {
   clerkId String @unique
   name    String
   email   String @unique
+  passwordHash String?
 
   role Role?
 

@@ -1,7 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { Server } from "http";
-import { verifyToken } from "@clerk/backend";
 import { prisma } from "../lib/prisma";
+import { verifyJwt } from "../lib/jwt";
 
 interface AuthMessage {
   type: "auth";
@@ -100,11 +100,7 @@ export function attachWebSocketServer(httpServer: Server) {
       if (msg.type === "auth" && !authenticated) {
         const token = (msg as AuthMessage).token;
         try {
-          const secretKey = process.env.CLERK_SECRET_KEY;
-          if (!secretKey) {
-            throw new Error("no key");
-          }
-          const verified = await verifyToken(token, { secretKey });
+          const verified = verifyJwt(token);
           const clerkId = verified.sub;
           const user = await prisma.user.findUnique({
             where: { clerkId },
@@ -119,8 +115,9 @@ export function attachWebSocketServer(httpServer: Server) {
           if (authTimeout) clearTimeout(authTimeout);
           try {
             ws.send(JSON.stringify({ type: "ready" }));
-          } catch {
             scheduleHeartbeat();
+          } catch {
+            // The connection will be cleaned up by the close/error handlers.
           }
         } catch {
           try {
@@ -137,8 +134,9 @@ export function attachWebSocketServer(httpServer: Server) {
         if (pingTimeout) clearTimeout(pingTimeout);
         try {
           ws.send(JSON.stringify({ type: "pong" }));
-        } catch {
           scheduleHeartbeat();
+        } catch {
+          // The connection will be cleaned up by the close/error handlers.
         }
         return;
       }
