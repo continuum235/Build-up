@@ -1,7 +1,8 @@
+
 {
   "expo": {
     "name": "build-up",
-    "slug": "frontend",
+    "slug": "buildup",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/image.png",
